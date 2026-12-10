@@ -1,10 +1,13 @@
 import random
 import time
 from typing import Optional
+from urllib.parse import quote
 
 import requests
 from loguru import logger
 from requests import Response
+
+from apps.parser.services.pin_parser import PinParser
 
 USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -45,12 +48,11 @@ class PinFetcher:
                 if self._is_valid_response(response):
                     return response.text
 
-                if response.status_code == 403 or response.status_code == 429:
-                    logger.warning(f"[PIN FETCH] Blocked ({response.status_code}). Rotating UA/Proxy/Cookie...")
+                if response.status_code in (200, 403, 429):
                     self._rotate_everything()
 
                 logger.warning(
-                    f"[PIN FETCH] Bad response "
+                    f"[PIN FETCH] Unusable pin response "
                     f"{response.status_code} | {pin_url}"
                 )
 
@@ -90,17 +92,40 @@ class PinFetcher:
             "Connection": "keep-alive",
         })
 
+        if self.account and self.account.cookies:
+            from apps.accounts.cookies import normalize_cookies
+
+            for cookie in normalize_cookies(self.account.cookies):
+                cookie_options = {
+                    "domain": cookie["domain"],
+                    "path": cookie["path"],
+                    "secure": cookie["secure"],
+                }
+                if cookie["expires"] > 0:
+                    cookie_options["expires"] = int(cookie["expires"])
+                self.session.cookies.set(
+                    cookie["name"],
+                    cookie["value"],
+                    **cookie_options,
+                )
+
+        proxy = self.account.proxy if self.account else None
+        if proxy and proxy.host and proxy.port:
+            credentials = ""
+            if proxy.username:
+                username = quote(proxy.username, safe="")
+                password = quote(proxy.password or "", safe="")
+                credentials = f"{username}:{password}@"
+
+            proxy_url = f"http://{credentials}{proxy.host}:{proxy.port}"
+            self.session.proxies.update({
+                "http": proxy_url,
+                "https": proxy_url,
+            })
+
 
     def _is_valid_response(self, response: Response) -> bool:
         if response.status_code != 200:
             return False
 
-        text = response.text.lower()
-
-        if "__pws_relay_register_completed_request__" in text:
-            return True
-
-        if "pinterest" in text and "<html" in text:
-            return True
-
-        return False
+        return PinParser.has_supported_html(response.text)

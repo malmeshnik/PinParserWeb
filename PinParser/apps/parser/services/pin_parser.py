@@ -1,6 +1,8 @@
 import json
 import re
+from html.parser import HTMLParser
 from typing import Optional
+from urllib.parse import urlparse
 
 from loguru import logger
 
@@ -9,21 +11,58 @@ RELAY_PATTERN = re.compile(
     re.DOTALL
 )
 
+
+class _PinMetadataParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.metadata: dict[str, str] = {}
+        self.title_parts: list[str] = []
+        self._in_title = False
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "meta":
+            key = attributes.get("property") or attributes.get("name")
+            value = attributes.get("content")
+            if key and value:
+                self.metadata.setdefault(key.lower(), value.strip())
+        elif tag == "title":
+            self._in_title = True
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._in_title = False
+
+    def handle_data(self, data):
+        if self._in_title and data.strip():
+            self.title_parts.append(data.strip())
+
+
 class PinParser:
 
     def parse(self, html: str, pin_url: str, keyword: str) -> Optional[dict]:
         try:
             relay_json = self._extract_relay_json(html)
-            if not relay_json:
-                logger.warning(f"[PIN PARSER] Relay JSON not found | {pin_url}")
+            pin = None
+            if isinstance(relay_json, dict):
+                relay_data = relay_json.get("data")
+                if isinstance(relay_data, dict):
+                    query = relay_data.get("v3GetPinQueryv2")
+                    if isinstance(query, dict):
+                        pin = query.get("data")
+
+            if not isinstance(pin, dict):
+                pin = self._extract_pin_metadata(html, pin_url)
+                if pin:
+                    logger.info(f"[PIN PARSER] Parsed Open Graph fallback | {pin_url}")
+
+            if not isinstance(pin, dict):
+                if relay_json:
+                    logger.warning(f"[PIN PARSER] Invalid Relay structure | {pin_url}")
+                else:
+                    logger.warning(f"[PIN PARSER] Relay JSON and pin metadata not found | {pin_url}")
                 return None
 
-            try:
-                pin = relay_json["data"]["v3GetPinQueryv2"]["data"]
-            except KeyError:
-                logger.warning(f"[PIN PARSER] Invalid Relay structure | {pin_url}")
-                return None
-            
             return self._map_pin(pin, pin_url, keyword)
         except Exception as e:
             logger.warning(
@@ -45,7 +84,72 @@ class PinParser:
         except json.JSONDecodeError:
             logger.warning("[PIN PARSER] Failed to decode Relay JSON")
             return None
-        
+
+    def _extract_pin_metadata(self, html: str, pin_url: str) -> Optional[dict]:
+        metadata_parser = _PinMetadataParser()
+        metadata_parser.feed(html)
+        metadata = metadata_parser.metadata
+
+        if metadata.get("og:type", "").lower() != "pinterestapp:pin":
+            return None
+
+        pin_id = self._pin_id_from_url(pin_url)
+        title = (
+            metadata.get("og:title")
+            or metadata.get("twitter:title")
+            or " ".join(metadata_parser.title_parts)
+        )
+        image_url = metadata.get("og:image") or metadata.get("twitter:image")
+
+        if not pin_id or not (title or image_url):
+            return None
+
+        linked_url = metadata.get("og:see_also")
+        try:
+            domain = urlparse(linked_url).hostname if linked_url else None
+        except ValueError:
+            domain = None
+        if domain and domain.startswith("www."):
+            domain = domain[4:]
+
+        return {
+            "entityId": pin_id,
+            "title": title,
+            "description": metadata.get("og:description")
+                or metadata.get("description")
+                or metadata.get("twitter:description"),
+            "seoAltText": metadata.get("og:image:alt")
+                or metadata.get("twitter:image:alt"),
+            "images_orig": {"url": image_url} if image_url else {},
+            "domain": domain,
+        }
+
+    @staticmethod
+    def has_supported_html(html: str) -> bool:
+        if "v3getpinqueryv2" in html.lower():
+            return True
+
+        metadata_parser = _PinMetadataParser()
+        metadata_parser.feed(html)
+        metadata = metadata_parser.metadata
+        return (
+            metadata.get("og:type", "").lower() == "pinterestapp:pin"
+            and bool(
+                metadata.get("og:title")
+                or metadata.get("twitter:title")
+                or metadata_parser.title_parts
+                or metadata.get("og:image")
+                or metadata.get("twitter:image")
+            )
+        )
+
+    @staticmethod
+    def _pin_id_from_url(pin_url: str) -> Optional[str]:
+        parts = urlparse(pin_url).path.strip("/").split("/")
+        if len(parts) >= 2 and parts[0] == "pin":
+            return parts[1]
+        return None
+
     def _map_pin(self, pin: dict, pin_url: str, keyword: str) -> dict:
         if not isinstance(pin, dict):
             return None
