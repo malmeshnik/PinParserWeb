@@ -34,14 +34,14 @@ class PostQueueStatus(models.TextChoices):
 def get_default_uniqueness_config():
     from apps.uniqueness.models import UniquenessConfig
 
-    config = (
+    # Лише id: функцію викликають і міграції, коли в БД ще немає новіших колонок моделі
+    return (
         UniquenessConfig.objects
         .filter(is_active=True)
         .order_by("id")
+        .values_list("id", flat=True)
         .first()
     )
-
-    return config.id if config else None
 
 class ParseTask(models.Model):
     owner = models.ForeignKey(
@@ -271,8 +271,14 @@ class AutoPostUniquenessConfig(models.Model):
 
 
 def get_default_autopost_uniqueness_config():
-    config = AutoPostUniquenessConfig.objects.filter(is_active=True).order_by("id").first()
-    return config.id if config else None
+    # Лише id: функцію викликає міграція 0017, коли в БД ще немає колонок з 0018 (provider тощо)
+    return (
+        AutoPostUniquenessConfig.objects
+        .filter(is_active=True)
+        .order_by("id")
+        .values_list("id", flat=True)
+        .first()
+    )
 
 
 def normalize_site_url(site_url: str) -> str:
