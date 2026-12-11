@@ -88,7 +88,7 @@ class AutoPostUniquenessConfigSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AutoPostUniquenessConfig
-        fields = ('id', 'name', 'is_active', 'api_key', 'api_key_preview', 'model', 'prompt', 'created_at', 'updated_at')
+        fields = ('id', 'name', 'is_active', 'provider', 'api_key', 'api_key_preview', 'model', 'reasoning_effort', 'prompt', 'created_at', 'updated_at')
         read_only_fields = ('created_at', 'updated_at')
 
     def get_api_key_preview(self, obj) -> str:

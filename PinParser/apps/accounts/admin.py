@@ -47,7 +47,7 @@ class PinterestAccountAdmin(admin.ModelAdmin):
     list_filter = ('status', 'is_active')
     search_fields = ('name',)
 
-    actions = ['rotate_proxy_action', 'normalize_cookies_action']
+    actions = ['check_session_action', 'rotate_proxy_action', 'normalize_cookies_action']
 
     @admin.display(description="Cookies")
     def cookies_info(self, obj):
@@ -64,6 +64,23 @@ class PinterestAccountAdmin(admin.ModelAdmin):
                 f"У cookies акаунта «{obj.name}» немає {SESSION_COOKIE} — без неї акаунт не залогінений "
                 f"у Pinterest. Експортуйте cookies з браузера, де ви увійшли в акаунт.",
             )
+
+    @admin.action(description="🔐 Перевірити сесію (жива — активний, мертва — помилка)")
+    def check_session_action(self, request, queryset):
+        from .session_check import SessionState
+
+        for account in queryset:
+            state = account.refresh_session_status()
+            if state == SessionState.ALIVE:
+                self.message_user(request, f"{account.name}: сесія жива, акаунт активний")
+            elif state == SessionState.DEAD:
+                self.message_user(request, f"{account.name}: сесія мертва — оновіть cookies", level=messages.ERROR)
+            else:
+                self.message_user(
+                    request,
+                    f"{account.name}: не вдалося перевірити (мережа/проксі/ліміт Pinterest), статус не змінено",
+                    level=messages.WARNING,
+                )
 
     def rotate_proxy_action(self, request, queryset):
         count = 0

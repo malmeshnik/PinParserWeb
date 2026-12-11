@@ -155,13 +155,13 @@ class AutoPostConfigViewSet(viewsets.ModelViewSet):
 
 @extend_schema(tags=['Autopost uniqueness'])
 class AutoPostUniquenessConfigViewSet(viewsets.ModelViewSet):
-    """Конфіги уникалізації для автопостингу (Groq): ключ, модель, промпт. Тільки для адміністраторів."""
+    """Конфіги уникалізації для автопостингу (Groq або OpenAI): ключ, модель, промпт. Тільки для адміністраторів."""
     permission_classes = [permissions.IsAdminUser]
     queryset = AutoPostUniquenessConfig.objects.all()
     serializer_class = AutoPostUniquenessConfigSerializer
 
     @extend_schema(request=None, responses={200: OpenApiResponse(description="Результат тестового запиту")},
-                   description="Тестовий запит до Groq з цим конфігом.")
+                   description="Тестовий запит до AI-провайдера з цим конфігом.")
     @action(detail=True, methods=['post'])
     def test(self, request, pk=None):
         service = AutoPostUniquenessService(self.get_object())

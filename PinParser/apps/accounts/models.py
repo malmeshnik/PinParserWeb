@@ -80,10 +80,38 @@ class PinterestAccount(models.Model):
         super().save(*args, **kwargs)
 
     def register_fail(self):
+        """
+        Помилка під час парсингу. Акаунт вимикається лише тоді, коли перевірка
+        підтвердила, що сесія мертва: збій мережі, проксі чи пошуку Pinterest
+        не означає, що акаунт розлогінено.
+        Повертає результат перевірки сесії (SessionState).
+        """
+        from .session_check import check_session, SessionState
+
         self.fail_count += 1
-        if self.fail_count >= 3:
+        state = check_session(self)
+        if state == SessionState.DEAD:
             self.status = AccountStatus.ERROR
         self.save(update_fields=["fail_count", "status"])
+        return state
+
+    def register_success(self):
+        if self.fail_count or self.status != AccountStatus.ACTIVE:
+            self.fail_count = 0
+            self.status = AccountStatus.ACTIVE
+            self.save(update_fields=["fail_count", "status"])
+
+    def refresh_session_status(self):
+        """Перевіряє сесію і виставляє статус. При UNKNOWN статус не змінюється."""
+        from .session_check import check_session, SessionState
+
+        state = check_session(self)
+        if state == SessionState.ALIVE:
+            self.register_success()
+        elif state == SessionState.DEAD and self.status != AccountStatus.ERROR:
+            self.status = AccountStatus.ERROR
+            self.save(update_fields=["status"])
+        return state
 
     def rotate_proxy(self):
         from apps.proxies.models import Proxy, ProxyStatus

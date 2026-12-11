@@ -6,11 +6,11 @@ from loguru import logger
 from django.conf import settings
 from django.utils import timezone
 from django.db.models import F
-from asgiref.sync import sync_to_async
 
 from apps.tasks.models import ParseTask
 from apps.tasks.services.task_control import is_stop_requested
 from apps.accounts.models import PinterestAccount, AccountStatus
+from apps.accounts.session_check import SessionState
 from apps.results.models import PinResult
 from apps.results.services.image_download_service import ImageDownloadService
 from workers.pinterest_worker import PinterestWorker
@@ -50,10 +50,16 @@ class PinterestParsePipeline:
 
             logger.info(f"[PIPELINE] Trying account ID={account.id}")
 
+            # Мертву сесію відсіюємо одразу, не витрачаючи кілька хвилин на браузер
+            if account.refresh_session_status() == SessionState.DEAD:
+                logger.warning(f"[PIPELINE] Account {account.id} session is dead, marked as error")
+                continue
+
             account.last_used_at = timezone.now()
             account.save(update_fields=["last_used_at"])
 
             if self._run_with_account(account):
+                account.register_success()
                 return self._fetch_and_parse_pins(account)
 
             if self._should_stop():
@@ -99,11 +105,20 @@ class PinterestParsePipeline:
                     account,
                 )
 
+            if self._should_stop():
+                break
+
+            # Невдала спроба — перевіряємо сесію; акаунт вимикається лише якщо вона мертва
+            state = account.register_fail()
+            if state == SessionState.DEAD:
+                self._log_error(f"Account {account.id} session is dead, marked as error", account)
+                break
+            logger.info(f"[PIPELINE] Account {account.id} session check after failure: {state.value}")
+
         return False
 
     def _handle_account_failure(self, account: PinterestAccount):
         logger.warning(f"[PIPELINE] Account {account.id} failed, rotating")
-        account.register_fail()
 
     async def _collect_all_urls_async(self, account: PinterestAccount) -> int:
         keywords = self.task.keywords
@@ -145,7 +160,6 @@ class PinterestParsePipeline:
                         )
                     except Exception as e:
                         errors += 1
-                        await sync_to_async(account.register_fail)()
                         logger.bind(task_id=self.task.id, account_id=account.id, keyword=kw).error(
                             f"[PIPELINE] Error for keyword {kw}: {e}"
                         )

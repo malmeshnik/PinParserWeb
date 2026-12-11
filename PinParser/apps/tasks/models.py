@@ -204,17 +204,52 @@ DEFAULT_AUTOPOST_PROMPT = (
 )
 
 
+class AIProvider(models.TextChoices):
+    GROQ = "groq", "Groq"
+    OPENAI = "openai", "OpenAI (ChatGPT)"
+
+
+class ReasoningEffort(models.TextChoices):
+    OFF = "off", _("Не думать (самый дешёвый)")
+    LOW = "low", _("Немного (low)")
+    MEDIUM = "medium", _("Средне (medium)")
+    HIGH = "high", _("Много (high)")
+    DEFAULT = "default", _("По умолчанию модели")
+
+
 class AutoPostUniquenessConfig(models.Model):
-    """Настройки уникализации пинов через Groq перед автопостингом."""
+    """Настройки уникализации пинов через AI (Groq или OpenAI) перед автопостингом."""
 
     name = models.CharField(max_length=255, verbose_name=_("Название"))
     is_active = models.BooleanField(default=True, verbose_name=_("Активен"))
 
-    api_key = models.CharField(max_length=255, verbose_name=_("Groq API ключ"))
+    provider = models.CharField(
+        max_length=20,
+        choices=AIProvider.choices,
+        default=AIProvider.GROQ,
+        verbose_name=_("Провайдер"),
+    )
+    api_key = models.CharField(
+        max_length=255,
+        verbose_name=_("API ключ"),
+        help_text=_("Groq: ключ gsk_..., OpenAI: ключ sk-..."),
+    )
     model = models.CharField(
         max_length=100,
         default="qwen/qwen3.6-27b",
         verbose_name=_("Модель"),
+        help_text=_("Groq: например qwen/qwen3.8-27b, openai/gpt-oss-120b. OpenAI: например gpt-4o-mini, gpt-4.1-mini"),
+    )
+
+    reasoning_effort = models.CharField(
+        max_length=20,
+        choices=ReasoningEffort.choices,
+        default=ReasoningEffort.OFF,
+        verbose_name=_("Размышление модели (OpenAI)"),
+        help_text=_(
+            "Только для думающих моделей OpenAI (gpt-5*, o1/o3/o4). Токены размышления тоже оплачиваются, "
+            "для переписывания заголовков достаточно «Не думать». Для остальных моделей и Groq игнорируется."
+        ),
     )
 
     prompt = models.TextField(
@@ -232,7 +267,7 @@ class AutoPostUniquenessConfig(models.Model):
         ordering = ["id"]
 
     def __str__(self):
-        return f"{self.name} ({self.model})"
+        return f"{self.name} ({self.get_provider_display()}: {self.model})"
 
 
 def get_default_autopost_uniqueness_config():

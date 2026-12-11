@@ -441,10 +441,10 @@ class ChangeModelActionForm(ActionForm):
 @admin.register(AutoPostUniquenessConfig)
 class AutoPostUniquenessConfigAdmin(admin.ModelAdmin):
     action_form = ChangeModelActionForm
-    list_display = ('id', 'name', 'is_active', 'model', 'updated_at')
+    list_display = ('id', 'name', 'is_active', 'provider', 'model', 'updated_at')
     list_display_links = ('id', 'name')
     list_editable = ('is_active',)
-    list_filter = ('is_active',)
+    list_filter = ('is_active', 'provider')
     search_fields = ('name', 'model')
     readonly_fields = ('created_at', 'updated_at')
     actions = ['change_model', 'test_config']
@@ -453,8 +453,8 @@ class AutoPostUniquenessConfigAdmin(admin.ModelAdmin):
         (_("Основное"), {
             "fields": ("name", "is_active")
         }),
-        (_("Groq"), {
-            "fields": ("api_key", "model", "prompt")
+        (_("AI-провайдер"), {
+            "fields": ("provider", "api_key", "model", "reasoning_effort", "prompt")
         }),
         (_("Даты"), {
             "fields": ("created_at", "updated_at"),
