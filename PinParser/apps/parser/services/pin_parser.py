@@ -6,6 +6,10 @@ from urllib.parse import urlparse
 
 from loguru import logger
 
+NUMERIC_PIN_URL = re.compile(r"/pin/(\d+)/?")
+# Мета-теги з посиланням на сам пін (не og:see_also — там зовнішнє посилання)
+PIN_URL_META_KEYS = ("og:url", "al:android:url", "al:ios:url", "twitter:app:url:googleplay", "twitter:app:url:iphone")
+
 RELAY_PATTERN = re.compile(
     r'__PWS_RELAY_REGISTER_COMPLETED_REQUEST__\([^,]+,\s*(\{.*?\})\s*\);',
     re.DOTALL
@@ -93,7 +97,10 @@ class PinParser:
         if metadata.get("og:type", "").lower() != "pinterestapp:pin":
             return None
 
-        pin_id = self._pin_id_from_url(pin_url)
+        # Для alias-пінів (/pin/AZEW_.../) шукаємо справжній числовий ID у мета-тегах
+        pin_id = self._numeric_pin_id(
+            metadata.get(key) for key in PIN_URL_META_KEYS
+        ) or self._pin_id_from_url(pin_url)
         title = (
             metadata.get("og:title")
             or metadata.get("twitter:title")
@@ -144,6 +151,14 @@ class PinParser:
         )
 
     @staticmethod
+    def _numeric_pin_id(values) -> Optional[str]:
+        for value in values:
+            match = NUMERIC_PIN_URL.search(value or "")
+            if match:
+                return match.group(1)
+        return None
+
+    @staticmethod
     def _pin_id_from_url(pin_url: str) -> Optional[str]:
         parts = urlparse(pin_url).path.strip("/").split("/")
         if len(parts) >= 2 and parts[0] == "pin":
@@ -165,7 +180,7 @@ class PinParser:
         return {
             "pin_url": pin_url,
             "keyword": keyword,
-            "pin_id": pin.get("entityId"),
+            "pin_id": pin.get("entityId") or self._pin_id_from_url(pin_url),
 
             "title": pin.get("title") or pin.get("gridTitle"),
             "description": pin.get("closeupUnifiedDescription")

@@ -23,7 +23,8 @@ class PinResult(models.Model):
     )
 
     pin_id = models.CharField(
-        max_length=50,
+        # Крім числових ID бувають alias-піни (/pin/AZEW_CC64Yh.../) з ID на ~90 символів
+        max_length=255,
         blank=True,
         null=True,
         db_index=True,

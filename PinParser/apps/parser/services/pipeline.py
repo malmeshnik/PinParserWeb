@@ -231,8 +231,15 @@ class PinterestParsePipeline:
                     failed += 1
                     continue
 
-                if self._save_result(data):
-                    saved += 1
+                # Помилка збереження одного піна не повинна валити всю задачу
+                try:
+                    if self._save_result(data):
+                        saved += 1
+                except Exception as e:
+                    failed += 1
+                    logger.bind(task_id=self.task.id, url=data.get("pin_url")).error(
+                        f"[PIPELINE] Failed to save pin {data.get('pin_url')} | {e}"
+                    )
 
         if all_urls and failed == len(all_urls):
             raise PipelineError(
